@@ -1,12 +1,12 @@
 // 看画面：从 B 站 DASH 流里按时间点抽几帧，交给视觉模型描述画面。
 //
 // ffmpeg 直接读取 CDN 流并定位抽帧；下载量和耗时取决于视频与 CDN 的 seek 支持。
-// 没开开关 / 没 ffmpeg / 没 cid / 流地址取不到 / 模型明确不支持图片时跳过，
+// 没开开关 / 没 ffmpeg / 没 cid / 流地址取不到 / 没有能看图的模型（聊天模型看不见、也没配识图模型）时跳过，
 // 不影响原来「标题 + 简介 + 字幕 + 热评」的文本流程。
 
 import { spawn } from 'node:child_process'
 import { UA } from './api.js'
-import { askModel, canSeeImages } from '../core/llm.js'
+import { askModel, canUnderstandImages } from '../core/llm.js'
 import { findFfmpeg } from '../core/img.js'
 import { assertPublicUrl } from '../core/net.js'
 
@@ -79,15 +79,17 @@ export function grabFrame(ffmpeg, url, at, { width = 512, timeoutMs = 15000, max
 
 const SYSTEM = '你在看一个视频的若干张截图。只写画面上确实能看到的东西：场景、人物、物体、动作、画面里的文字 / 字幕条 / 贴纸。不要猜剧情，不要编造没出现的内容，不要发表感想。用 3~6 句中文写。'
 
-/** 把几帧交给视觉模型，换一段画面描述。 */
-export async function describeFrames(dsh, { info, frames, cfg }) {
+/** 把几帧交给视觉模型，换一段画面描述。model/prompt/maxTokens 为可选覆盖（video-understand 模块复用），不传时行为不变。 */
+export async function describeFrames(dsh, { info, frames, cfg, model, prompt, maxTokens }) {
   const images = frames.map((f) => ({ data: f.toString('base64'), mediaType: 'image/jpeg' }))
   const text = await askModel(dsh, {
     cfg,
+    module: 'bili-vision',
+    ...(model && model.provider && model.model ? { model } : {}),
     system: SYSTEM,
-    text: `这些截图来自视频《${info.title}》（UP主 ${info.author || '?'}，时长 ${Math.round(Number(info.duration) || 0)} 秒），按时间先后排列，大致分布在全片 5%~95% 的位置。\n把它们当成「我看到了什么」如实记下来。`,
+    text: prompt || `这些截图来自视频《${info.title}》（UP主 ${info.author || '?'}，时长 ${Math.round(Number(info.duration) || 0)} 秒），按时间先后排列，大致分布在全片 5%~95% 的位置。\n把它们当成「我看到了什么」如实记下来。`,
     images,
-    maxTokens: 1000,
+    maxTokens: maxTokens || 1000,
     temperature: 0.3,
   })
   return String(text || '').trim()
@@ -142,8 +144,8 @@ export async function lookWithVision({ dsh, api, info, getConfig, log, deps = {}
   const assertUrl = deps.assertPublicUrl || assertPublicUrl
   const frames = []
   try {
-    if (await (deps.canSeeImages || canSeeImages)(dsh, full) === false) {
-      log?.debug('看画面跳过：当前模型不支持图片')
+    if (await (deps.canSeeImages || canUnderstandImages)(dsh, full) === false) {
+      log?.debug('看画面跳过：没有能看图的模型')
       return empty
     }
     const pu = await api.playurl({ bvid: info.bvid, aid: info.aid, cid: info.cid })
