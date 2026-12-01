@@ -126,6 +126,13 @@ const isUnsupportedEffort = (error) => {
   return /UNSUPPORTED_REASONING_EFFORT|does not support reasoning effort|reasoning effort/i.test(msg)
 }
 
+// 有的供应商（码道 CodeArts 这类）把「思考把输出预算吃光、正文一个字没写」当成报错抛出来，
+// 而不是返回空串。当成真坏了整批任务就白丢，所以也要走「放宽预算 + 关思考」的重试。
+const isEmptyReply = (error) => {
+  const msg = String((error && (error.message || error.code)) || '')
+  return /empty reply|answered nothing|output is empty|no content|空回复/i.test(msg)
+}
+
 /** 最近一次模型一个字没写时流里有什么：排查「模型没返回内容」用。 */
 let lastEmpty = ''
 export const lastEmptyInfo = () => lastEmpty
@@ -180,6 +187,7 @@ export async function askModel (dsh, o) {
   }
   let effort = await pickReasoningEffort(dsh, t.provider, t.model, o.reasoningEffort === undefined ? 'low' : o.reasoningEffort)
   let widened = false
+  let emptyRetried = false
   for (let attempt = 0; ; attempt++) {
     try {
       const out = await runStream(llm, effort ? { ...base, reasoningEffort: effort } : base)
@@ -192,6 +200,13 @@ export async function askModel (dsh, o) {
       if (attempt === 0 && effort && isUnsupportedEffort(error)) {
         cacheReasoning(t.provider, t.model, null)
         effort = undefined
+        continue
+      }
+      // 供应商把「空回复」当报错抛出来：关思考、把预算放宽，再试最后一次
+      if (!emptyRetried && isEmptyReply(error)) {
+        emptyRetried = true
+        effort = undefined
+        base.maxTokens = Math.max(base.maxTokens * 2, 6000)
         continue
       }
       throw error

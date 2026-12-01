@@ -176,16 +176,35 @@ export function createSpeakUp({ getConfig, hub, log, isMuted, memory }) {
   // 私聊里的「最近一次来往」：只看和主人的私聊，群里再热闹也不影响她想你
   const lastPrivateAt = () => Math.max(hub.lastOwnerChatAt || 0, hub.lastBotToOwner?.at || 0)
 
-  // 每次换个由头，免得句句都是「在干嘛」
+  // 每次换个由头，免得句句都是「在干嘛」；分享型优先，别老查户口
   const ANGLES = [
-    '分享一件你今天遇到的小事或想到的东西',
+    '随便挑一个你真会去逛的地方（B站推荐/热门、贴吧、RSS订阅、小屋世界、QQ空间），真去刷一眼，拿刚看到的当由头分享',
     '接着你们上次聊的话题，问问后来怎么样了',
     '想起记忆里关于对方的一件事，顺口提一句或关心一下',
-    '问问对方现在在干嘛、吃了没、累不累',
+    '翻翻你们最近的聊天流水，有没聊完的话就顺着说',
     '撒个娇或者吐槽一句，说你有点无聊',
     '随手发个表情包或者一句没头没尾的感慨',
-    '看看现在几点，按时间说点应景的（早上、饭点、深夜）',
   ]
+
+  /** 主动搭话说出口后，把那句话登记成「你在别处安排下发的」：
+   *  这样对方顺着接话时，下一轮会明确看到「你之前主动说过 XXX」，不会把她的话当成在聊别的事。 */
+  function markProactiveSaid(chatId, attempt = 0) {
+    const wait = 3000 + attempt * 3000
+    setTimeout(() => {
+      try {
+        const day = new Date().toISOString().slice(0, 10)
+        const lines = hub.chatLogOf?.(day) || []
+        const mine = [...lines].reverse().find((l) => l.chatId === chatId && l.who === 'bot' && l.text)
+        if (mine) {
+          hub.noteSaid?.(chatId, mine.text)
+        } else if (attempt < 3) {
+          markProactiveSaid(chatId, attempt + 1)
+        }
+      } catch (error) {
+        log.warn('主动搭话登记失败：', error?.message)
+      }
+    }, wait)
+  }
 
   async function fire(reason = '定时', { nudge = false } = {}) {
     const cfg = getConfig()
@@ -194,18 +213,20 @@ export function createSpeakUp({ getConfig, hub, log, isMuted, memory }) {
     const angle = ANGLES[Math.floor(Math.random() * ANGLES.length)]
     const prompt = nudge
       ? `【系统提醒，不是${owner}说的话】你刚才跟${owner}说「${String(hub.lastBotToOwner?.text || '').slice(-60)}」，${owner}已经 ${idle} 分钟没回了。可以轻轻追一句（比如「人呢」「睡着啦？」，或者换个话题），别催、别抱怨；觉得${owner}在忙就只回 [沉默]。`
-      : `【系统提醒，不是${owner}说的话】你已经 ${idle > 600 ? '很久' : idle + ' 分钟'}没和${owner}私聊了，想主动找${owner}说点什么。这次的由头可以是：${angle}。优先用手里真实的素材（最近做过的事、记忆里的、聊天流水里能查到的），没有真实素材就别硬找，也不要编；用你自己的口气，一两句就好，别用模板、别解释为什么来找；实在不想说就只回 [沉默]。`
+      : `【系统提醒，不是${owner}说的话】你已经 ${idle > 600 ? '很久' : idle + ' 分钟'}没和${owner}私聊了，想主动找${owner}说点什么。这次的由头可以是：${angle}。先翻这个聊天最近的记录（qq_chat_history 或聊天流水），看看刚才聊到哪、有没有没接完的话，有就接着那句话说，别各说各的；然后用手里真实的素材（最近做过的事、记忆里的、聊天流水里能查到的；刷到的东西可以带链接），没有真实素材就别硬找，也不要编，更别硬扯关联；用你自己的口气，把话拆成两三个短气泡（用换行隔开，一行一句），别挤成一大段；任何话题下都不要用「吃了没」「睡了没」「在干嘛」这类空话开场或收尾；别把表情写成文字（任何 [sticker:]、[tv_]、<sticker:> 之类标记都不许出现在正文里），要么纯文字；别用模板、别解释为什么来找；实在不想说就只回 [沉默]。`
     log.info(`主动搭话（${reason}）`)
     await hub.pushToSession({ chatId: `private:${cfg.ownerQQ}`, kind: 'private', userId: cfg.ownerQQ, nickname: owner }, [{ type: 'text', text: prompt }], '')
+    markProactiveSaid(`private:${cfg.ownerQQ}`)
   }
 
   /** 找白名单里的人：不提主人的事，这是她和对方自己的聊天。 */
   async function fireFriend(qq) {
     const idle = Math.round((Date.now() - (hub.lastPrivateAt?.(qq) || 0)) / 60000)
     const angle = ANGLES[Math.floor(Math.random() * ANGLES.length)]
-    const prompt = `【系统提醒，不是对方说的话】你已经 ${idle > 600 ? '很久' : idle + ' 分钟'}没和这位朋友私聊了，想主动找对方说点什么。这次的由头：${angle}。只说你和对方之间的事，别提主人或别人的私事。`
+    const prompt = `【系统提醒，不是对方说的话】你已经 ${idle > 600 ? '很久' : idle + ' 分钟'}没和这位朋友私聊了，想主动找对方说点什么。这次的由头：${angle}。先用记忆和流水找素材：翻你和这位朋友的私聊记录（qq_chat_history）、他在群里的发言、以及你记忆里关于这个人的事（他最近在忙什么、玩什么、之前约定过什么），看看有没有没接完的话，有就接着说，别各说各的；再挑真实又相关的用；刷到的东西可以带链接分享；没有真实素材就别硬找，也不要编，更别硬扯关联；用你自己的口气，把话拆成两三个短气泡（用换行隔开，一行一句），别挤成一大段；任何话题下都不要用「吃了没」「睡了没」「在干嘛」这类空话开场或收尾；别把表情写成文字（任何 [sticker:]、[tv_]、<sticker:> 之类标记都不许出现在正文里）。只说你和对方之间的事，别提主人或别人的私事。`
     log.info(`主动搭话（白名单 ${qq}）`)
     await hub.pushToSession({ chatId: `private:${qq}`, kind: 'private', userId: qq, nickname: qq }, [{ type: 'text', text: prompt }], '')
+    markProactiveSaid(`private:${qq}`)
   }
 
   /** 白名单：每人单独算次数和间隔，一分钟最多找一个人，不一口气群发。 */

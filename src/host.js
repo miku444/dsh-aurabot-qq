@@ -723,6 +723,22 @@ export function apply(ctx) {
       stats: hub.stats(),
       // 模块关着时给个空壳，面板照常显示
       mood: use('mood')?.state?.() ?? { value: 0, label: '心情模块关着', reason: '', history: [] },
+      // 亲疏（好感度）：面板「ta现在」里要能看到，别再依赖 config.affinity 那个开关
+      affinity: (() => {
+        const a = use('affinity')
+        if (!a || typeof a.score !== 'function') return null
+        const bandOf = (v) => { try { return (a.bandOf(v) || {}).label || '' } catch { return '' } }
+        let people = {}
+        try { people = (a.load() || {}).people || {} } catch {}
+        const owner = String(cfg.ownerQQ || '')
+        let own = 0
+        try { own = Math.round(Number(a.score(owner)) || 0) } catch {}
+        const top = Object.entries(people)
+          .map(([qq, p]) => ({ qq, score: Math.round(Number(p.score) || 0), band: bandOf(Math.round(Number(p.score) || 0)), meets: Number(p.meets) || 0 }))
+          .sort((x, y) => y.score - x.score)
+          .slice(0, 6)
+        return { owner: { qq: owner, score: own, band: bandOf(own) }, top }
+      })(),
       stickers: { count: stickers.library().items.length },
       diary: diary ? { next: diary.nextTime(), last: diary.history()[0] || null } : { next: 0, last: null },
       qzoneSocial: use('qzone-social')?.state?.() ?? null,

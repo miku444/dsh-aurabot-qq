@@ -13,6 +13,37 @@ import { currentPromptSources, promptFingerprint, promptTextRanges } from '../se
 
 export const SILENCE = '[沉默]'
 
+// ---------- 假表情方括号 ----------
+// 由来（2026-11-30）：入站时 QQ 的表情会被转成「[捂脸]」这种方括号给她看，
+// 她学了这个格式，在回复里写「[思考]」「[也挺好]」想发表情——但出站只认 <face:名字> / <sticker:名字>，
+// 方括号没人处理，QQ 里就原样露出「[思考]」这种字样。
+// 处理：方括号里是真实的消息占位（图片/表情包/视频…）才保留，其余当假表情删掉。
+const REAL_PLACEHOLDERS = new Set([
+  '图片', '表情包', '表情', '视频', '语音', '文件', '链接', '位置', '名片', '红包', '转账',
+  '骰子', '猜拳', '合并转发', '戳一戳', '引用', '回复', '动画表情', '系统消息', '撤回',
+  '沉默', // 整轮不说话的信号，不能当假表情删掉
+])
+const FAKE_FACE_TAG = /[\[［]\s*([^\[\]［］\n]{1,8}?)\s*[\]］]/g
+
+/**
+ * 去掉「[思考]」「[也挺好]」这类假表情方括号；真实占位保留。
+ * @param {string} text
+ * @param {(name:string)=>boolean} [isKnownFace] 认得出的系统表情名 → 换成 <face:名字>，真的发成小黄脸
+ */
+export function stripFakeFaceBrackets(text, isKnownFace) {
+  const out = String(text ?? '').replace(FAKE_FACE_TAG, (whole, inner) => {
+    const name = String(inner).trim()
+    if (!name) return whole
+    if (REAL_PLACEHOLDERS.has(name)) return whole
+    // 带数字/标点/字母的多半是正文（[1]、[A]、[2026]），不动
+    if (/[\dA-Za-z:：，,。.、/／\\|｜@#*+=~_\-—…·]/.test(name)) return whole
+    if (isKnownFace && isKnownFace(name)) return `<face:${name}>`
+    return ''
+  })
+  // 删掉留下的空位：连续空格并成一个，去掉标点前的空格
+  return out.replace(/[ \t]{2,}/g, ' ').replace(/\s+([，。！？、；：）】」』])/g, '$1').trim()
+}
+
 /** 去掉 Markdown 痕迹，保留文字本身。 */
 export function stripMarkdown(text) {
   return String(text || '')
@@ -301,10 +332,12 @@ function visibleContent(text) {
 }
 
 /** 所有投递路径共用这一份清洗，区间也交给消息段出口使用。 */
-export function cleanOutboundText(text, { warn, promptSources, fingerprint, userText, ownerPrivate = false, allowPromptEcho = false, onPromptDecision, onRanges } = {}) {
+export function cleanOutboundText(text, { warn, promptSources, fingerprint, userText, ownerPrivate = false, allowPromptEcho = false, onPromptDecision, onRanges, isKnownFace } = {}) {
   const active = currentPromptSources()
   const sources = promptSources ?? [...(active?.system.values() || []), active?.context || '', ...(active?.memory || [])]
-  const raw = String(text || '')
+  // 先把假表情方括号（[思考] 这种）去掉：后面的清洗、拆气泡、区间都在干净文本上算，
+  // 这样区间坐标和真正发出去的文字是对得上的。
+  const raw = stripFakeFaceBrackets(String(text || ''), isKnownFace)
   const tools = toolTextRanges(raw, { ownerPrivate })
   const toolClean = withoutToolRanges(raw, tools)
   const prompts = (allowPromptEcho ? [] : promptTextRanges(toolClean, fingerprint || promptFingerprint(sources, userText ?? active?.userText ?? '')))
@@ -466,7 +499,6 @@ export function wantsVoice(text) {
  */
 export function bubbleDelay(next = '', rand = Math.random) {
   if (typeof next === 'function') { rand = next; next = '' }
-  const len = String(next || '').length
-  const typing = 350 + len * 110 // 大约每秒 9 个字
-  return Math.round(Math.min(4500, Math.max(700, typing)) * (0.8 + rand() * 0.5))
+  // 气泡之间留一点喘气（不是轰出来），但整条回话要快：固定短间隔，不按字数拖
+  return Math.round(180 + rand() * 140)
 }

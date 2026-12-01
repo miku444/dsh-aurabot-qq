@@ -7,6 +7,9 @@
 
 const OK_TTL = 60_000
 const ERR_TTL = 5_000
+// 速度（2026-11-30）：以前带 no_cache:true 每次都要网关重新拉群成员列表（实测 330~460ms，抖动时吃满 5s），
+// 网关被这种调用堵住时连事件都收不利索。改成走网关缓存 + 2.5s 超时 + 不重试。
+const TIMEOUT_MS = 2500
 
 export const normTitle = (v) => String(v ?? '').replace(/[​-‍﻿]/g, '').trim().normalize('NFC')
 
@@ -31,7 +34,7 @@ export function createTitleFilter({ getConfig, onebot, log, now = Date.now }) {
       return hit.title
     }
     if (pending.has(key)) return pending.get(key)
-    const task = Promise.resolve(onebot.call('get_group_member_info', { group_id: Number(gid), user_id: Number(uid), no_cache: true }, { timeoutMs: 5000, retries: 0 }))
+    const task = Promise.resolve(onebot.call('get_group_member_info', { group_id: Number(gid), user_id: Number(uid) }, { timeoutMs: TIMEOUT_MS, retries: 0 }))
       .then((row) => {
         const title = normTitle(row?.title)
         if (cache.size > 3000) cache.clear()

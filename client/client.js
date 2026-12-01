@@ -579,6 +579,23 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
         desc ? h('p', { className: 'ab-desc' }, desc) : null,
         children)
     }
+    /** 亲疏（好感度）排行：数据来自模块 status-strip 的 /ext/status-strip/list，不用重启宿主。 */
+    function AffinityList({ ownerQQ }) {
+      const [data, setData] = useState(null)
+      useEffect(() => { get('/ext/status-strip/list').then((r) => setData(r && r.ok && Array.isArray(r.list) ? r : { ok: false, list: [] })) }, [])
+      if (!data) return h('div', { className: 'ab-muted ab-small', style: { marginTop: 10 } }, '亲疏：读一下…')
+      if (!data.ok || !data.list.length) return h('div', { className: 'ab-muted ab-small', style: { marginTop: 10 } }, '亲疏：还没有记录（模块「亲疏七维条」开着才有）')
+      const row = (p) => h('div', { key: p.qq, className: 'ab-small', style: { display: 'flex', justifyContent: 'space-between', lineHeight: '20px' } },
+        h('span', null, p.qq + (String(p.qq) === String(ownerQQ) ? '（你）' : '')),
+        h('span', { className: 'ab-muted' }, p.score + '（' + p.band + '）'))
+      return h('div', { style: { marginTop: 12 } },
+        h('div', { className: 'ab-muted ab-small', style: { marginBottom: 4 } }, '亲疏 · 共 ' + data.list.length + ' 人'),
+        data.list.slice(0, 3).map(row),
+        data.list.length > 3 ? h('details', { key: 'rest', style: { marginTop: 2 } },
+          h('summary', { className: 'ab-small ab-muted', style: { cursor: 'pointer' } }, '展开全部 ' + data.list.length + ' 人'),
+          data.list.slice(3).map(row)
+        ) : null)
+    }
     function Btn({ kind, small, onClick, disabled, children, title }) {
       const [busy, setBusy] = useState(false)
       return h('button', {
@@ -859,12 +876,28 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
           h(Card, { title: 'ta现在', desc: '心情会随聊天起伏，过一阵子慢慢回到平常。' },
             h('div', { className: 'ab-flex', style: { marginBottom: 8 } }, h('b', null, st.mood.label), h('span', { className: 'ab-muted' }, st.mood.value + ' / 100')),
             h('div', { className: 'ab-mood' }, h('i', { style: { width: Math.max(4, st.mood.value) + '%' } })),
+            st.mood && st.mood.dims ? (() => {
+              const dims = [['happy', '开心'], ['calm', '踏实'], ['sweet', '甜蜜'], ['proud', '得意'], ['worry', '担心'], ['sulky', '赌气'], ['jealous', '吃醋']]
+              return h('div', { style: { marginTop: 12 } },
+                h('div', { className: 'ab-muted ab-small', style: { marginBottom: 6 } }, '七维'),
+                h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 } },
+                  dims.map(([k, n]) => {
+                    const v = Math.max(0, Math.min(100, Math.round(Number(st.mood.dims[k]) || 0)))
+                    return h('div', { key: k, style: { textAlign: 'center' } },
+                      h('div', { style: { height: 42, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' } },
+                        h('i', { style: { display: 'block', width: 9, height: Math.max(3, Math.round(v * 0.42)) + 'px', borderRadius: 999, background: 'linear-gradient(180deg,#9ad0ff,var(--ab-sea))' } })),
+                      h('div', { style: { marginTop: 3, fontSize: 11, opacity: 0.75 } }, n),
+                      h('div', { className: 'ab-muted', style: { fontSize: 11 } }, v))
+                  })
+                ))
+            })() : null,
             h('div', { className: 'ab-kv', style: { marginTop: 14 } },
               h('span', null, '表情库'), h('span', null, st.stickers.count + ' 张'),
               h('span', null, '下一篇日记'), h('span', null, cfg.diary.enabled ? (st.diary.next || '今天写完了') : '没开'),
               h('span', null, '人格'), h('span', null, (st.personas.find((p) => p.id === cfg.persona.current) || {}).name || cfg.persona.current),
               h('span', null, 'QQ 会话'), h('span', null, Object.keys(st.sessions || {}).filter((k) => !k.startsWith('system:')).length + ' 个（在侧栏「Aurabot · QQ」工作区里）'),
             ),
+            h(AffinityList, { ownerQQ: cfg.ownerQQ }),
           ),
           h(Card, { title: '快捷操作', desc: '试一试ta是不是活着。这些操作会真的发到 QQ（试运行时只写日志）。' },
             h('div', { className: 'ab-flex' },
